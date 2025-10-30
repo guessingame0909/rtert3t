@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guess Game</title>
+  <style>
+    :root { --fg:#111; --muted:#666; --ok:#0a7f2e; --err:#b00020; --line:#e5e5e5; }
+    html,body { height:100%; margin:0; background:#fff; color:var(--fg); font:16px/1.4 system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial; }
+    .wrap { min-height:100%; display:grid; place-items:center; padding:24px; }
+    .card { width:100%; max-width:420px; border:1px solid var(--line); border-radius:14px; padding:20px; box-shadow:0 2px 10px rgba(0,0,0,.04); }
+    h1 { font-size:20px; margin:0 0 12px; }
+    h2 { font-size:16px; margin:16px 0 8px; }
+    input, button, textarea { width:100%; box-sizing:border-box; font:inherit; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--fg); }
+    button { cursor:pointer; }
+    .row { display:flex; gap:8px; }
+    .row > * { flex:1; }
+    .muted { color:var(--muted); font-size:14px; }
+    .ok { color:var(--ok); }
+    .err { color:var(--err); }
+    .hidden { display:none; }
+    .sep { height:1px; background:var(--line); margin:16px 0; }
+    .footer { margin-top:12px; display:flex; justify-content:space-between; font-size:14px; }
+    a { color:#0b57d0; text-decoration:none; }
+    a:hover { text-decoration:underline; }
+    .badge { display:inline-block; border:1px solid var(--line); border-radius:999px; padding:2px 8px; font-size:12px; }
+    dialog { border:1px solid var(--line); border-radius:12px; padding:16px; max-width:420px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Guess Game</h1>
+
+    <section id="auth">
+      <h2>Login</h2>
+      <div class="row">
+        <input id="email" placeholder="email">
+        <input id="pass" type="password" placeholder="password">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="logInBtn">Log in</button>
+        <button id="signUpBtn">Sign up</button>
+      </div>
+      <p class="muted">Stored on your device only.</p>
+    </section>
+
+    <section id="main" class="hidden">
+      <div class="row" style="align-items:center">
+        <span class="badge" id="stateBadge">Logged in</span>
+        <button id="logoutBtn">Log out</button>
+      </div>
+
+      <div id="paywall" class="sep"></div>
+      <section id="pay">
+        <h2>Paywall</h2>
+        <p class="muted">Price <span id="priceText">€0.50</span></p>
+        <button id="payBtn">Pay and play</button>
+        <p id="payMsg" class="muted"></p>
+      </section>
+
+      <section id="game" class="hidden">
+        <h2>Game</h2>
+        <p class="muted">Guess the 4 character code, case-sensitive, letters A–Z and numbers 0–9. You have 5 tries.</p>
+        <div class="row">
+          <input id="guess" maxlength="4" placeholder="Ab12">
+          <button id="guessBtn">Submit</button>
+        </div>
+        <p id="gameMsg" class="muted"></p>
+      </section>
+    </section>
+
+    <div class="footer">
+      <a href="#" id="hostLink">Host</a>
+      <span id="triesInfo" class="muted"></span>
+    </div>
+  </div>
+</div>
+
+<dialog id="hostDialog">
+  <form method="dialog">
+    <h2>Host</h2>
+    <div class="row">
+      <input id="hostPin" type="password" placeholder="host pin">
+      <button id="hostAuthBtn">Enter</button>
+    </div>
+    <div class="sep"></div>
+    <div id="hostPanel" class="hidden">
+      <label class="muted">Secret code</label>
+      <input id="cfgSecret" placeholder="Ab12" maxlength="4">
+      <label class="muted" style="margin-top:8px">Price cents</label>
+      <input id="cfgPrice" type="number" min="1" value="50">
+      <label class="muted" style="margin-top:8px">Prize text</label>
+      <textarea id="cfgPrize" rows="2" placeholder="You win the prize"></textarea>
+      <label class="muted" style="margin-top:8px">Stripe Payment Link URL</label>
+      <input id="cfgLink" placeholder="https://buy.stripe.com/...">
+      <div class="row" style="margin-top:8px">
+        <button id="saveCfgBtn">Save</button>
+        <button id="resetRoundBtn" value="cancel">Reset paid round</button>
+      </div>
+      <p class="muted" id="stats"></p>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button value="cancel">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+  // Simple storage. Not secure. Demo use only.
+  const store = {
+    read(){
+      const d = JSON.parse(localStorage.getItem('gg_cfg')||'{}');
+      return Object.assign({ secret:'A1B2', priceCents:50, prize:'You win the prize', link:'' , hostPin:'1234' }, d);
+    },
+    write(p){ localStorage.setItem('gg_cfg', JSON.stringify(p)); },
+    user(){ return JSON.parse(localStorage.getItem('gg_user')||'{}'); },
+    writeUser(u){ localStorage.setItem('gg_user', JSON.stringify(u)); },
+  };
+
+  function euro(cents){
+    try { return (cents/100).toLocaleString(undefined,{style:'currency',currency:'EUR'}); }
+    catch(e){ return '€'+(cents/100).toFixed(2); }
+  }
+  // Keep case, remove non-alphanumeric, limit 4
+  function cleanKeepCase(v){
+    return String(v||'').replace(/[^A-Za-z0-9]/g,'').slice(0,4);
+  }
+
+  const els = {
+    auth: document.getElementById('auth'),
+    main: document.getElementById('main'),
+    pay: document.getElementById('pay'),
+    game: document.getElementById('game'),
+    priceText: document.getElementById('priceText'),
+    payMsg: document.getElementById('payMsg'),
+    gameMsg: document.getElementById('gameMsg'),
+    triesInfo: document.getElementById('triesInfo'),
+  };
+
+  // Auth
+  document.getElementById('signUpBtn').onclick = () => {
+    const email = document.getElementById('email').value.trim();
+    const pass = document.getElementById('pass').value;
+    if(!email || !pass){ alert('Enter email and password'); return; }
+    store.writeUser({ email, pass, paid:false, attempts:0, won:false });
+    render();
+  };
+  document.getElementById('logInBtn').onclick = () => {
+    const email = document.getElementById('email').value.trim();
+    const pass = document.getElementById('pass').value;
+    const u = store.user();
+    if(u.email===email && u.pass===pass){ render(); }
+    else { alert('Wrong login'); }
+  };
+  document.getElementById('logoutBtn').onclick = () => {
+    localStorage.removeItem('gg_user');
+    render();
+  };
+
+  // Pay
+  document.getElementById('payBtn').onclick = () => {
+    const cfg = store.read();
+    if(!cfg.link){ alert('Host needs to set a Stripe Payment Link'); return; }
+    location.href = cfg.link;
+  };
+
+  // Handle return from payment link
+  const qp = new URLSearchParams(location.search);
+  if(qp.get('paid')==='1'){
+    const u = Object.assign({paid:false,attempts:0,won:false}, store.user());
+    u.paid = true; u.attempts = 0; u.won = false; store.writeUser(u);
+    history.replaceState({}, '', location.pathname);
+    els.payMsg.textContent = 'Payment verified. Game unlocked.';
+  }
+
+  // Game
+  document.getElementById('guessBtn').onclick = () => {
+    const u = Object.assign({paid:false,attempts:0,won:false}, store.user());
+    const cfg = store.read();
+    if(!u.email){ els.gameMsg.textContent = 'Login first.'; return; }
+    if(!u.paid){ els.gameMsg.textContent = 'Payment required.'; return; }
+    if(u.won){ els.gameMsg.textContent = 'You already won.'; return; }
+    if(u.attempts>=5){ els.gameMsg.textContent = 'Out of tries.'; return; }
+
+    const g = cleanKeepCase(document.getElementById('guess').value);
+    if(g.length!==4){ els.gameMsg.textContent = 'Enter 4 characters.'; return; }
+
+    u.attempts += 1;
+    const correct = g === cfg.secret; // case-sensitive
+
+    if(correct){
+      u.won = true;
+      u.paid = false;
+      els.gameMsg.innerHTML =
+        '<span class="ok">You guessed correctly!</span><br>' +
+        (cfg.prize || 'You win the prize!');
+      document.getElementById('payMsg').innerHTML =
+        '<span class="ok">Congrats, you won!</span> Claim your prize from the host.';
+    } else {
+      els.gameMsg.innerHTML =
+        '<span class="err">Wrong.</span> ' + (5 - u.attempts) + ' left.';
+    }
+
+    store.writeUser(u);
+    render();
+  };
+
+  // Host dialog
+  const hostDialog = document.getElementById('hostDialog');
+  document.getElementById('hostLink').onclick = (e)=>{ e.preventDefault(); hostDialog.showModal(); };
+  document.getElementById('hostAuthBtn').onclick = (e)=>{
+    e.preventDefault();
+    const pin = document.getElementById('hostPin').value;
+    const cfg = store.read();
+    if(pin === cfg.hostPin){
+      document.getElementById('hostPanel').classList.remove('hidden');
+      loadCfg();
+    } else {
+      alert('Wrong pin');
+    }
+  };
+  document.getElementById('saveCfgBtn').onclick = (e)=>{
+    e.preventDefault();
+    const cfg = store.read();
+    const rawSecret = cleanKeepCase(document.getElementById('cfgSecret').value);
+    if(rawSecret.length!==4){ alert('Use 4 characters'); return; }
+    cfg.secret = rawSecret; // keep case
+    cfg.priceCents = Math.max(1, Number(document.getElementById('cfgPrice').value||50)|0);
+    cfg.prize = document.getElementById('cfgPrize').value.trim()||'You win the prize';
+    cfg.link = document.getElementById('cfgLink').value.trim();
+    store.write(cfg);
+    render();
+    alert('Saved');
+  };
+  document.getElementById('resetRoundBtn').onclick = (e)=>{
+    e.preventDefault();
+    const u = Object.assign({paid:false,attempts:0,won:false}, store.user());
+    u.paid=false; u.attempts=0; u.won=false; store.writeUser(u); render();
+  };
+
+  function loadCfg(){
+    const cfg = store.read();
+    document.getElementById('cfgSecret').value = cfg.secret;
+    document.getElementById('cfgPrice').value = cfg.priceCents;
+    document.getElementById('cfgPrize').value = cfg.prize;
+    document.getElementById('cfgLink').value = cfg.link;
+    document.getElementById('stats').textContent = `Price ${euro(cfg.priceCents)}`;
+  }
+
+  function render(){
+    const cfg = store.read();
+    const u = store.user();
+    const logged = !!u.email;
+    document.getElementById('priceText').textContent = euro(cfg.priceCents);
+    document.getElementById('stateBadge').textContent = logged ? 'Logged in' : 'Guest';
+    document.getElementById('auth').classList.toggle('hidden', logged);
+    document.getElementById('main').classList.toggle('hidden', !logged);
+    if(!logged) return;
+    const showGame = u.paid && !u.won && (u.attempts||0) < 5;
+    document.getElementById('game').classList.toggle('hidden', !showGame);
+    document.getElementById('pay').classList.toggle('hidden', showGame);
+    document.getElementById('triesInfo').textContent = u.paid ? `${Math.max(0, 5-(u.attempts||0))} tries left` : '';
+  }
+
+  render();
+</script>
+</body>
+</html>
